@@ -1,0 +1,157 @@
+name: build-kernel
+
+# Construit le noyau de l'overlay woodyst (140 patches, pkgver=7.1_rc3 / pkgrel=93)
+# pour Nura v26.12, sans pmbootstrap local — runner aarch64 NATIF.
+#
+# Différence avec build-apk.yml : le noyau EXISTE dans les aports Nura
+# (device/community/linux-postmarketos-qcom-sm7150, pkgver=7.1_rc3 pkgrel=1, sans patch).
+# Le poser dans temp/ lèverait « Package found in multiple aports subfolders ».
+# On ÉCRASE donc les fichiers de cet aport (APKBUILD + config) et on ajoute les patches.
+# pkgrel 93 > 1 côté dépôt, donc apk acceptera la mise à jour sur l'appareil.
+#
+# L'unité audiopd (device/echo/hexagonrpcd-adsp-audiopd.service) exige r90+ :
+# memory-region + qcom,vmids sur le nœud fastrpc de l'ADSP (patch 0137) et le retour du heap
+# à HLOS avant libération (0138). D'où le seuil r93 de scripts/install-on-device.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Branche pmaports Nura = canal (v26.12, main=edge)"
+        default: v26.12
+        required: true
+      arch:
+        description: "Architecture cible"
+        default: aarch64
+        required: true
+      fix_sums:
+        description: "Régénérer les sha512sums (si le tarball GitHub a été régénéré)"
+        type: boolean
+        default: false
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+
+    env:
+      PKG: linux-postmarketos-qcom-sm7150
+      CHANNEL: ${{ inputs.channel }}
+      ARCH: ${{ inputs.arch }}
+      CIWORK: ${{ github.workspace }}/.ciwork
+      PMAPORTS: ${{ github.workspace }}/.ciwork/pmaports
+      PMB: ${{ github.workspace }}/.ciwork/pmbootstrap
+      APORT: ${{ github.workspace }}/.ciwork/pmaports/device/community/linux-postmarketos-qcom-sm7150
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Outils hôte
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git python3 util-linux coreutils
+          uname -m; nproc; free -g | head -2
+
+      - name: pmaports Nura (${{ inputs.channel }})
+        run: |
+          mkdir -p "$CIWORK"
+          git clone --depth 1 --branch "$CHANNEL" \
+            https://gitlab.nura.eco/nura/pmaports.git "$PMAPORTS"
+          grep -E '^channel=' "$PMAPORTS/pmaports.cfg"
+
+      - name: pmbootstrap 3.13.1
+        run: |
+          # 3.11.0 (pmbootstrap_min_version des aports) ne connaît pas le mirrordir v3.25.
+          git clone --depth 1 --branch 3.13.1 \
+            https://gitlab.postmarketos.org/postMarketOS/pmbootstrap.git "$PMB"
+          sudo ln -sf "$PMB/pmbootstrap.py" /usr/local/bin/pmbootstrap
+          pmbootstrap --version
+
+      - name: Config (canal déduit de la branche pmaports)
+        run: |
+          # channels.cfg ne vit que sur main ; sans PMB_CHANNELS_CFG, pmbootstrap échoue.
+          curl -fsSL https://gitlab.nura.eco/nura/pmaports/-/raw/main/channels.cfg \
+            -o "$CIWORK/channels.cfg"
+          mkdir -p ~/.config
+          printf '[pmbootstrap]\nis_default_channel = False\n' > ~/.config/pmbootstrap_v3.cfg
+          echo "PMB_CHANNELS_CFG=$CIWORK/channels.cfg" >> "$GITHUB_ENV"
+
+      - name: Overlay noyau dans l'aport de la distro
+        run: |
+          test -d "$APORT" || { echo "aport absent: $APORT"; exit 1; }
+          echo "== avant =="; grep -E '^(pkgver|pkgrel)=' "$APORT/APKBUILD"
+          # Écrase APKBUILD + config, ajoute les 140 patches à côté.
+          cp kernel/APKBUILD kernel/config-* kernel/*.patch "$APORT"/
+          echo "== après =="; grep -E '^(pkgver|pkgrel)=' "$APORT/APKBUILD"
+          # Chaque patch listé dans source= doit exister, sinon abuild échoue tard.
+          missing=0
+          for p in $(sed -n '/^source="/,/^"/p' "$APORT/APKBUILD" | grep -oE '0[0-9]+-[^ ]+\.patch'); do
+            [ -f "$APORT/$p" ] || { echo "MANQUANT: $p"; missing=1; }
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "patches présents: $(ls "$APORT"/*.patch | wc -l)"
+
+      - name: init non interactif
+        run: |
+          yes '' | pmbootstrap --aports "$PMAPORTS" --details-to-stdout init
+          # Le canal de release est systemd par défaut ; le CI de Nura repasse en openrc.
+          pmbootstrap --aports "$PMAPORTS" config service_manager openrc
+          pmbootstrap --aports "$PMAPORTS" config auto_zap_misconfigured_chroots yes
+          pmbootstrap --aports "$PMAPORTS" config aports
+          pmbootstrap --aports "$PMAPORTS" config service_manager
+
+      - name: Vérifier le tarball amont (sha512 épinglé)
+        id: sums
+        run: |
+          URL=$(sed -n 's/^[[:space:]]*\(\$pkgname-v\$_tag\.tar\.gz::\)\(.*\)$/\2/p' "$APORT/APKBUILD")
+          [ -n "$URL" ] || URL=$(grep -oE 'https://[^ ]*archive/v[^ ]*\.tar\.gz' "$APORT/APKBUILD" | head -1)
+          echo "tarball: $URL"
+          WANT=$(grep -oE '^[0-9a-f]{128}  linux-postmarketos-qcom-sm7150-v[^ ]*\.tar\.gz' "$APORT/APKBUILD" | awk '{print $1}')
+          curl -fsSL "$URL" -o "$CIWORK/kernel.tar.gz"
+          GOT=$(sha512sum "$CIWORK/kernel.tar.gz" | awk '{print $1}')
+          echo "attendu: ${WANT:-<absent>}"
+          echo "obtenu : $GOT"
+          if [ "$WANT" != "$GOT" ]; then
+            echo "::warning::sha512 du tarball différent de l'épinglé — régénération des sommes"
+            echo "need_fix=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "need_fix=false" >> "$GITHUB_OUTPUT"
+          fi
+          ls -l "$CIWORK/kernel.tar.gz"
+
+      - name: build_init
+        run: |
+          pmbootstrap --aports "$PMAPORTS" --details-to-stdout build_init
+
+      - name: Régénérer les sommes si nécessaire
+        if: steps.sums.outputs.need_fix == 'true' || inputs.fix_sums
+        run: |
+          pmbootstrap --aports "$PMAPORTS" --details-to-stdout checksum "$PKG"
+          # checksum laisse le chroot monté -> « Failed to umount …/packages » sans shutdown.
+          pmbootstrap --aports "$PMAPORTS" shutdown
+
+      - name: build noyau
+        run: |
+          pmbootstrap --aports "$PMAPORTS" --details-to-stdout --no-ccache --timeout 5400 \
+            build --force --arch "$ARCH" "$PKG"
+
+      - name: Récapitulatif
+        run: |
+          find ~/.local/var/pmbootstrap/packages -name '*.apk' -printf '%p  %s o\n'
+          APK=$(find ~/.local/var/pmbootstrap/packages -name "$PKG-*.apk" | head -1)
+          mkdir -p "$CIWORK/x" && tar -xzf "$APK" -C "$CIWORK/x"
+          # Preuve que les patches sont dedans : le nœud fastrpc de l'ADSP doit porter
+          # les VMIDs (0137) et le driver q6voice doit exister (0029+).
+          echo "== version noyau =="; cat "$CIWORK/x/usr/share/kernel/postmarketos-qcom-sm7150/kernel.release" || true
+          echo "== q6voice / fastrpc =="
+          ls "$CIWORK/x"/usr/lib/modules/*/kernel/sound/soc/qcom/ 2>/dev/null | head -20
+          find "$CIWORK/x"/boot -name 'sm7150*' | head -5
+          echo "== dtb surya =="
+          ls -l "$CIWORK/x"/boot/dtbs/qcom/ 2>/dev/null | grep -i surya
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}-${{ inputs.channel }}-${{ inputs.arch }}
+          path: ~/.local/var/pmbootstrap/packages/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
