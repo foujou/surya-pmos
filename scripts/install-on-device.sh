@@ -61,11 +61,14 @@ scp -q "$HERE"/device/power/99-carga-diferida.conf \
        "$HERE"/device/power/99-ufs-sin-escalado.rules \
        "$HERE"/device/power/90-usb-runtime-pm.rules \
        "$HERE"/device/power/91-bt-uart-sin-despertar.rules \
+       "$HERE"/device/power/92-bt-rfkill-desbloqueo.rules \
        "$HERE"/device/power/50-sensores-adsp \
        "$HERE"/device/power/perro-vivo.sh \
        "$HERE"/device/power/perro-vivo.service \
        "$HERE"/device/power/avisar-camaras.sh \
        "$HERE"/device/power/camss-diferido.service \
+       "$HERE"/device/power/bt-rfkill-desbloqueo.sh \
+       "$HERE"/device/power/bt-rfkill-desbloqueo.service \
        "$HOST":/tmp/
 ssh "$HOST" 'set -e
   sudo install -m644 /tmp/99-carga-diferida.conf /etc/modprobe.d/
@@ -73,13 +76,18 @@ ssh "$HOST" 'set -e
   sudo sysctl -p /etc/sysctl.d/90-cuelgues.conf >/dev/null
   sudo install -m644 /tmp/99-ufs-sin-escalado.rules /tmp/90-usb-runtime-pm.rules \
                   /tmp/91-bt-uart-sin-despertar.rules /etc/udev/rules.d/
+  # 92-bt-rfkill-desbloqueo : lance bt-rfkill-desbloqueo.service en el evento "add"
+  # de hci0 (sin el, le BT arrive « Soft blocked: yes » à chaque démarrage).
+  sudo install -m644 /tmp/92-bt-rfkill-desbloqueo.rules /etc/udev/rules.d/
   sudo udevadm control --reload
   # 50-sensores-adsp : relance les capteurs de l ADSP au réveil (systemd arrête
   # la unité avant de suspendre, et personne ne la redémarre).
   sudo install -m755 /tmp/50-sensores-adsp /usr/lib/systemd/system-sleep/50-sensores-adsp
   sudo install -Dm755 /tmp/perro-vivo.sh /usr/local/sbin/perro-vivo.sh
   sudo install -Dm755 /tmp/avisar-camaras.sh /usr/local/sbin/avisar-camaras.sh
-  sudo install -m644 /tmp/perro-vivo.service /tmp/camss-diferido.service /etc/systemd/system/
+  sudo install -Dm755 /tmp/bt-rfkill-desbloqueo.sh /usr/local/sbin/bt-rfkill-desbloqueo.sh
+  sudo install -m644 /tmp/perro-vivo.service /tmp/camss-diferido.service \
+                  /tmp/bt-rfkill-desbloqueo.service /etc/systemd/system/
   sudo systemctl daemon-reload
   # camss-diferido : installé mais LAISSÉ DÉSACTIVÉ sur un noyau de la distro.
   # Le dépôt le prévoit pour son noyau patché (0063/0083/0124) ; avec le noyau
@@ -92,7 +100,13 @@ ssh "$HOST" 'set -e
   # perro-vivo (chien de garde matériel) : installé mais LAISSÉ DÉSACTIVÉ.
   # Un faux positif redémarre le téléphone ; à n activer qu une fois l image
   # stabilisée : sudo systemctl enable perro-vivo.service
-  sudo systemctl disable perro-vivo.service 2>/dev/null || true'
+  sudo systemctl disable perro-vivo.service 2>/dev/null || true
+  # bt-rfkill-desbloqueo : PAS de `systemctl enable` (l unité n a pas de [Install]).
+  # Elle est lancée par la règle udev 92-bt-rfkill-desbloqueo.rules sur l événement
+  # « add » de hci0. Un `enable` avec WantedBy=multi-user.target provoque un abrazo
+  # mortal avec armar-audio.service (mesuré le 2026-12-24 à 22h33) : plus de son,
+  # plus de Bluetooth. On s assure seulement qu aucun lien périmé ne subsiste.
+  sudo systemctl disable bt-rfkill-desbloqueo.service 2>/dev/null || true'
 
 say "notifications (sound and vibration)"
 scp -q "$HERE"/device/notifications/73-surya-vibra.rules "$HOST":/tmp/

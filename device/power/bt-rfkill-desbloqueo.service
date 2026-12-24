@@ -1,0 +1,34 @@
+[Unit]
+Description=Desbloquear el rfkill del Bluetooth tras el arranque
+# POR QUE EXISTE:
+#   hci0 llega "Soft blocked: yes" en cada arranque. Cadena exacta, leida al journal:
+#     1. el driver wcn399x registra el rfkill BLOQUEADO al sondar;
+#     2. systemd-rfkill guarda ese estado en
+#        /var/lib/systemd/rfkill/platform-88c000.serial:bluetooth = 1 y lo restaura
+#        en el arranque siguiente;
+#     3. bootmac@bluetooth guarda el estado del Bluetooth pero NO lo restaura: solo
+#        restaura el WLAN ("restoring WLAN rfkill state to unblocked", nada para BT).
+#   Y el hci0 no existe hasta que armar-audio-sistema.sh carga los modulos del codec
+#   WCN399x (~46 s de arranque), mucho despues de que systemd-rfkill haya hecho su
+#   trabajo: sin esta unidad el Bluetooth queda mudo hasta un `rfkill unblock` manual.
+#
+# COMO SE LANZA: SOLO por la regla udev 92-bt-rfkill-desbloqueo.rules en el evento
+#   "add" de hci0 (igual que bootmac@bluetooth). El guion espera a hci0 y reverifica.
+#
+# ⚠️⚠️ SIN [Install] A PROPOSITO: NO añadir WantedBy=multi-user.target.
+#   Medido el 2026-12-24 a las 22h33: el target espera a sus unidades Wants (After
+#   implicito), la unidad se queda "activating" esperando a hci0, y como
+#   armar-audio.service es After=multi-user.target y es QUIEN crea hci0 (carga los
+#   modulos del codec WCN399x), el resultado es un abrazo mortal: ni audio ni
+#   Bluetooth. Solo udev.
+#
+# COMPROMISO ACEPTADO: apagar el BT desde Phosh y reiniciar lo vuelve a encender.
+#   La unidad es oneshot: dentro de la sesion la eleccion del usuario se respeta.
+After=bootmac@bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bt-rfkill-desbloqueo.sh
+TimeoutStartSec=150

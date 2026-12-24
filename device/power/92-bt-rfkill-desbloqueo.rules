@@ -1,0 +1,6 @@
+# Desbloquear el rfkill del Bluetooth en cuanto existe hci0.
+# Mismo mecanismo que /usr/lib/udev/rules.d/90-bootmac-bluetooth.rules (que pone la
+# MAC): el evento "add" de hci0 es el unico momento fiable en que el dispositivo
+# existe y su rfkill ya esta registrado. Se numera 92 para ir DESPUES de 90-bootmac.
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci0", TEST=="/run/systemd/system", TAG+="systemd", ENV{SYSTEMD_WANTS}+="bt-rfkill-desbloqueo.service"
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci0", TEST!="/run/systemd/system", RUN+="/usr/sbin/rfkill unblock bluetooth"
