@@ -19,6 +19,12 @@ R=${REL##*.r}
 case "$R" in ''|*[!0-9]*) echo "cannot read the kernel release ($REL)"; exit 1 ;; esac
 [ "$R" -ge 93 ] || { echo "kernel $REL: this configuration needs r93 or later (kernel/)"; exit 1; }
 
+# Prérequis : /usr/bin/stdbuf, utilisé par hexagonrpcd-adsp-audiopd.service et par l'override de
+# hexagonrpcd-adsp-rootpd.service. BusyBox n'a pas d'applet stdbuf : sans coreutils, les deux
+# services échouent en 203/EXEC (audiopd jamais actif, alors que le reste semble en place).
+ssh "$HOST" 'command -v stdbuf >/dev/null 2>&1' || \
+  echo "AVERTISSEMENT : stdbuf absent sur $HOST -> 'apk add coreutils', sinon audiopd et rootpd échouent en 203/EXEC"
+
 say "ALSA UCM (audio routing and call volume)"
 ssh "$HOST" 'sudo mkdir -p /usr/share/alsa/ucm2/conf.d/sm8250'
 scp -q "$HERE"/device/audio/*.conf "$HOST":/tmp/
@@ -72,8 +78,12 @@ ssh "$HOST" 'set -e
                 /tmp/hfp-registrado.service /tmp/aviso-bt-caido.service \
                 /tmp/goa-keyring-fix.service \
                 ~/.config/systemd/user/
-  sudo install -m755 /tmp/armar-audio-sistema.sh /tmp/hfp-registrado.sh \
-                     /tmp/aviso-bt-caido.sh /usr/local/bin/
+  # Les unités appellent /usr/local/sbin/... (voir device/services/*.service) : y installer
+  # les scripts système, sinon 203/EXEC au boot. -D crée /usr/local/sbin, absent sur une
+  # installation pmOS neuve (le BusyBox install ne crée pas le dossier cible).
+  sudo install -Dm755 /tmp/armar-audio-sistema.sh /usr/local/sbin/armar-audio-sistema.sh
+  sudo install -Dm755 /tmp/hfp-registrado.sh      /usr/local/sbin/hfp-registrado.sh
+  sudo install -Dm755 /tmp/aviso-bt-caido.sh      /usr/local/sbin/aviso-bt-caido.sh
   sudo install -m644 /tmp/armar-audio.service /tmp/gnss-engine-unlock.service \
                      /etc/systemd/system/
   systemctl --user daemon-reload
@@ -94,7 +104,10 @@ ssh "$HOST" 'set -e
                      /etc/systemd/system/hexagonrpcd-adsp-rootpd.service.d/override-fwdir.conf
   sudo install -m644 /tmp/hexagonrpcd-adsp-audiopd.service /tmp/cancelacion-eco.service \
                      /etc/systemd/system/
-  sudo install -m755 /tmp/activar-cancelacion-eco.sh /usr/local/sbin/
+  # /usr/local/sbin n existe pas sur une installation pmOS neuve, et le BusyBox install ne cree
+  # pas le dossier cible (echec : can not create /usr/local/sbin/ - is a directory), ce qui
+  # laissait audiopd installe mais NON active. D ou -D, qui cree les parents.
+  sudo install -Dm755 /tmp/activar-cancelacion-eco.sh /usr/local/sbin/activar-cancelacion-eco.sh
   sudo systemctl daemon-reload
   sudo systemctl enable hexagonrpcd-adsp-audiopd.service
   # pulled in by armar-audio.service; reenable drops any old multi-user.target link (a cycle)
