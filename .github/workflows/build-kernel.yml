@@ -103,9 +103,15 @@ jobs:
       - name: Vérifier le tarball amont (sha512 épinglé)
         id: sums
         run: |
-          URL=$(sed -n 's/^[[:space:]]*\(\$pkgname-v\$_tag\.tar\.gz::\)\(.*\)$/\2/p' "$APORT/APKBUILD")
-          [ -n "$URL" ] || URL=$(grep -oE 'https://[^ ]*archive/v[^ ]*\.tar\.gz' "$APORT/APKBUILD" | head -1)
+          # L'APKBUILD écrit la source sous forme « $pkgname-v$_tag.tar.gz::$url/archive/v$_tag.tar.gz » :
+          # il faut recomposer l'URL depuis url= / pkgver= / _tag= (les variables ne sont pas étendues).
+          base=$(sed -n 's/^url="\(.*\)"[[:space:]]*$/\1/p' "$APORT/APKBUILD")
+          pkgver=$(sed -n 's/^pkgver=\(.*\)[[:space:]]*$/\1/p' "$APORT/APKBUILD")
+          tag=$(sed -n 's/^_tag="\(.*\)"[[:space:]]*$/\1/p' "$APORT/APKBUILD")
+          case "$tag" in ''|'$pkgver') tag="$pkgver" ;; esac
+          URL="$base/archive/v$tag.tar.gz"
           echo "tarball: $URL"
+          [ -n "$base" ] || { echo "url= introuvable dans l'APKBUILD"; exit 1; }
           WANT=$(grep -oE '^[0-9a-f]{128}  linux-postmarketos-qcom-sm7150-v[^ ]*\.tar\.gz' "$APORT/APKBUILD" | awk '{print $1}')
           curl -fsSL "$URL" -o "$CIWORK/kernel.tar.gz"
           GOT=$(sha512sum "$CIWORK/kernel.tar.gz" | awk '{print $1}')
