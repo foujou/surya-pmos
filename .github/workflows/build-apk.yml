@@ -1,0 +1,102 @@
+name: build-apk
+
+# Construit UN paquet pmaports (overlay local) pour Nura v26.12, sans pmbootstrap local.
+# Recette reprise du CI de Nura (gitlab.nura.eco/nura/pmaports, .ci/lib/build_changed_aports.py
+# + nura/ci-common install_pmbootstrap.sh), réduite au strict nécessaire :
+#   pmbootstrap 3.11.0 + pmaports branche v26.12 + init non interactif + build --arch aarch64
+#
+# Choix vérifiés le 2026-12-24 :
+#  - canal : PAS une clé de config. Avec is_default_channel=False, pmbootstrap lit le canal
+#    dans pmaports.cfg de la branche clonée -> v26.12 (Alpine 3.25-stable, comme le téléphone).
+#  - runner : ubuntu-24.04-arm = aarch64 NATIF, donc aucun qemu/binfmt. Le CI de Nura build
+#    sur des runners aarch64. Gratuit sur dépôt public. pmbootstrap ne teste pas la distro hôte.
+#  - hexagonrpcd n'existe pas dans les aports Nura (il vient d'Alpine community) -> l'overlay
+#    va dans temp/, qui est parcouru par pmbootstrap et prioritaire. Pas de doublon de nom.
+#  - sortie : ~/.local/var/pmbootstrap/packages/<canal>/<arch>/*.apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Aport à construire (dossier sous packages/)"
+        default: hexagonrpcd
+        required: true
+      channel:
+        description: "Branche pmaports Nura = canal (v26.12, main=edge)"
+        default: v26.12
+        required: true
+      arch:
+        description: "Architecture cible"
+        default: aarch64
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+
+    env:
+      PKG: ${{ inputs.package }}
+      CHANNEL: ${{ inputs.channel }}
+      ARCH: ${{ inputs.arch }}
+      CIWORK: ${{ github.workspace }}/.ciwork
+      PMAPORTS: ${{ github.workspace }}/.ciwork/pmaports
+      PMB: ${{ github.workspace }}/.ciwork/pmbootstrap
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Outils hôte
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git python3 util-linux
+          uname -m
+
+      - name: pmaports Nura (${{ inputs.channel }})
+        run: |
+          mkdir -p "$CIWORK"
+          git clone --depth 1 --branch "$CHANNEL" \
+            https://gitlab.nura.eco/nura/pmaports.git "$PMAPORTS"
+          grep -E '^channel=' "$PMAPORTS/pmaports.cfg"
+
+      - name: pmbootstrap 3.11.0
+        run: |
+          git clone --depth 1 --branch 3.11.0 \
+            https://gitlab.postmarketos.org/postMarketOS/pmbootstrap.git "$PMB"
+          sudo ln -sf "$PMB/pmbootstrap.py" /usr/local/bin/pmbootstrap
+          pmbootstrap --version
+
+      - name: Config (canal déduit de la branche pmaports)
+        run: |
+          mkdir -p ~/.config
+          printf '[pmbootstrap]\nis_default_channel = False\n' > ~/.config/pmbootstrap_v3.cfg
+          echo "PMB_CHANNELS_CFG=$PMAPORTS/channels.cfg" >> "$GITHUB_ENV"
+
+      - name: init non interactif
+        run: |
+          yes '' | pmbootstrap --aports "$PMAPORTS" --details-to-stdout init
+          # doit afficher le canal de la branche clonée, sinon le build partirait sur edge
+          pmbootstrap --aports "$PMAPORTS" --details-to-stdout info | head -20 || true
+
+      - name: Overlay de l'aport
+        run: |
+          mkdir -p "$PMAPORTS/temp/$PKG"
+          cp packages/"$PKG"/* "$PMAPORTS/temp/$PKG/"
+          ls -l "$PMAPORTS/temp/$PKG"
+
+      - name: build
+        run: |
+          pmbootstrap --aports "$PMAPORTS" --details-to-stdout build_init
+          pmbootstrap --aports "$PMAPORTS" --details-to-stdout --no-ccache --timeout 3600 \
+            build --force --arch "$ARCH" "$PKG"
+
+      - name: Récapitulatif
+        run: |
+          find ~/.local/var/pmbootstrap/packages -name '*.apk' -printf '%p  %s o\n'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.package }}-${{ inputs.channel }}-${{ inputs.arch }}
+          path: ~/.local/var/pmbootstrap/packages/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
