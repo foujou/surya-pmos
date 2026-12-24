@@ -68,15 +68,20 @@ jobs:
 
       - name: Config (canal déduit de la branche pmaports)
         run: |
+          # Les branches de release de pmaports n'ont PAS de channels.cfg (il ne vit que sur
+          # main) : on le récupère depuis main, sinon pmbootstrap s'arrête sur
+          # "Override from PMB_CHANNELS_CFG not found".
+          curl -fsSL https://gitlab.nura.eco/nura/pmaports/-/raw/main/channels.cfg \
+            -o "$CIWORK/channels.cfg"
+          grep -E '^\[v26.12\]|^branch_aports' "$CIWORK/channels.cfg" | head -4
           mkdir -p ~/.config
           printf '[pmbootstrap]\nis_default_channel = False\n' > ~/.config/pmbootstrap_v3.cfg
-          echo "PMB_CHANNELS_CFG=$PMAPORTS/channels.cfg" >> "$GITHUB_ENV"
+          echo "PMB_CHANNELS_CFG=$CIWORK/channels.cfg" >> "$GITHUB_ENV"
 
       - name: init non interactif
         run: |
           yes '' | pmbootstrap --aports "$PMAPORTS" --details-to-stdout init
-          # doit afficher le canal de la branche clonée, sinon le build partirait sur edge
-          pmbootstrap --aports "$PMAPORTS" --details-to-stdout info | head -20 || true
+          pmbootstrap --aports "$PMAPORTS" config aports
 
       - name: Overlay de l'aport
         run: |
