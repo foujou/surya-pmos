@@ -109,6 +109,12 @@ ssh "$HOST" 'set -e
   sudo systemctl disable bt-rfkill-desbloqueo.service 2>/dev/null || true'
 
 say "notifications (sound and vibration)"
+# feedbackd n est PAS dans l image preconstruite : sans lui, aucun retour haptique
+# (mesure le 2026-12-24 : le moteur aw8695 repond a fftest, mais rien ne le pilote).
+# Il s active par D-Bus, il n y a pas d unite systemd a activer.
+#   feedbackd-udev    -> 72-feedbackd.rules (tag FEEDBACKD_TYPE=vibra + uaccess)
+#   feedbackd-systemd -> seulement fbd-alert-slider, inutile ici
+ssh "$HOST" 'sudo apk add --no-progress feedbackd feedbackd-udev'
 scp -q "$HERE"/device/notifications/73-surya-vibra.rules "$HOST":/tmp/
 scp -q "$HERE"/device/notifications/'xiaomi,surya.json' "$HOST":/tmp/
 ssh "$HOST" 'sudo install -Dm644 /tmp/73-surya-vibra.rules /etc/udev/rules.d/73-surya-vibra.rules

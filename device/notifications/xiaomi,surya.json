@@ -5,98 +5,31 @@
     {
       "name": "full",
       "feedbacks": [
-        {
-          "event-name": "notification-new-generic",
-          "type": "Sound",
-          "effect": "message-new-instant"
-        }
+        { "event-name": "notification-new-generic", "type": "Sound", "effect": "message-new-instant" },
+        { "event-name": "notification-new-generic", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "message-new-instant", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "message-new-email", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "message-new-sms", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "message-new-cellbroadcast", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "phone-incoming-call", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0, 0.0, 1.0], "durations": [400, 200, 400, 200, 400] },
+        { "event-name": "alarm-clock-elapsed", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0], "durations": [400, 200, 400, 200, 400, 200, 400] },
+        { "event-name": "key-pressed", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] },
+        { "event-name": "key-released", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] },
+        { "event-name": "button-pressed", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] },
+        { "event-name": "button-released", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] }
       ]
     },
     {
       "name": "quiet",
       "feedbacks": [
-        {
-          "event-name": "notification-new-generic",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0,
-            0.0,
-            1.0
-          ],
-          "durations": [
-            250,
-            120,
-            250
-          ]
-        },
-        {
-          "event-name": "message-new-instant",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0,
-            0.0,
-            1.0
-          ],
-          "durations": [
-            250,
-            120,
-            250
-          ]
-        },
-        {
-          "event-name": "message-new-email",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0,
-            0.0,
-            1.0
-          ],
-          "durations": [
-            250,
-            120,
-            250
-          ]
-        },
-        {
-          "event-name": "key-pressed",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0
-          ],
-          "durations": [
-            40
-          ]
-        },
-        {
-          "event-name": "key-released",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0
-          ],
-          "durations": [
-            40
-          ]
-        },
-        {
-          "event-name": "button-pressed",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0
-          ],
-          "durations": [
-            40
-          ]
-        },
-        {
-          "event-name": "button-released",
-          "type": "VibraPattern",
-          "magnitudes": [
-            1.0
-          ],
-          "durations": [
-            40
-          ]
-        }
+        { "event-name": "notification-new-generic", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "message-new-instant", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "message-new-email", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [250, 120, 250] },
+        { "event-name": "phone-incoming-call", "type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0, 0.0, 1.0], "durations": [400, 200, 400, 200, 400] },
+        { "event-name": "key-pressed", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] },
+        { "event-name": "key-released", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] },
+        { "event-name": "button-pressed", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] },
+        { "event-name": "button-released", "type": "VibraPattern", "magnitudes": [1.0], "durations": [40] }
       ]
     }
   ]

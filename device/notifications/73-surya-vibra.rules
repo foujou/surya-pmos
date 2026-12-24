@@ -2,3 +2,13 @@
 # que acepta ordenes y no mueve nada, y el motor haptico real (aw8695-haptics).
 # feedbackd coge el primero que encuentra, asi que hay que desetiquetar el malo.
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pm8xxx_vib_ffmemless", ENV{FEEDBACKD_TYPE}=""
+
+# PERMISOS DEL MOTOR REAL. La regla del paquete (72-feedbackd.rules) solo pone
+# TAG+="uaccess", que reparte la ACL de logind a la sesion del asiento. Medido el
+# 2026-12-24: /dev/input/event5 queda root:input 0660 y feedbackd (que corre en el
+# gestor de usuario, no en la sesion de asiento) no puede abrirlo ->
+# "Failed to init vibra device: Unable to open '/dev/input/event5': Permission denied"
+# y "No vibra capable device found". Se resuelve con el grupo dedicado feedbackd
+# (el paquete ya crea el grupo y mete a user en el; el usuario 10000 esta en
+# feedbackd(103)). Determinista, no depende de la sesion activa.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="aw8695-haptics", GROUP="feedbackd", MODE="0660"
