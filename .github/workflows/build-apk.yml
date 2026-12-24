@@ -59,9 +59,12 @@ jobs:
             https://gitlab.nura.eco/nura/pmaports.git "$PMAPORTS"
           grep -E '^channel=' "$PMAPORTS/pmaports.cfg"
 
-      - name: pmbootstrap 3.11.0
+      - name: pmbootstrap 3.13.1
         run: |
-          git clone --depth 1 --branch 3.11.0 \
+          # 3.13.1 minimum : 3.11.0 (le pmbootstrap_min_version du pmaports) ne connaît pas
+          # le mirrordir Alpine v3.25 -> KeyError: 'v3.25' dans apk_tools_min_version.
+          # 3.13.1 reste compatible pmaports version 7 (pmaports_min_version=7).
+          git clone --depth 1 --branch 3.13.1 \
             https://gitlab.postmarketos.org/postMarketOS/pmbootstrap.git "$PMB"
           sudo ln -sf "$PMB/pmbootstrap.py" /usr/local/bin/pmbootstrap
           pmbootstrap --version
@@ -81,7 +84,13 @@ jobs:
       - name: init non interactif
         run: |
           yes '' | pmbootstrap --aports "$PMAPORTS" --details-to-stdout init
+          # init choisit systemd par défaut (canal "systemd-v26.12") ; hexagonrpcd vit dans
+          # temp/, hors extra-repos/systemd -> on repasse en openrc, comme le CI de Nura pour
+          # les paquets des dépôts par défaut. Le sous-paquet -systemd est créé quand même.
+          pmbootstrap --aports "$PMAPORTS" config service_manager openrc
+          pmbootstrap --aports "$PMAPORTS" config auto_zap_misconfigured_chroots yes
           pmbootstrap --aports "$PMAPORTS" config aports
+          pmbootstrap --aports "$PMAPORTS" config service_manager
 
       - name: Overlay de l'aport
         run: |
