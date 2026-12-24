@@ -12,6 +12,14 @@ name: build-kernel
 # L'unité audiopd (device/echo/hexagonrpcd-adsp-audiopd.service) exige r90+ :
 # memory-region + qcom,vmids sur le nœud fastrpc de l'ADSP (patch 0137) et le retour du heap
 # à HLOS avant libération (0138). D'où le seuil r93 de scripts/install-on-device.sh.
+#
+# SOURCE AMONT : codeload.github.com répond 429 (rate-limit) depuis les runners comme depuis
+# le Mac, même authentifié. Le protocole git, lui, passe. Donc :
+#   1. on tente l'archive officielle et on la valide contre le sha512 épinglé de l'APKBUILD ;
+#   2. sinon on clone le tag, on VÉRIFIE le commit (KERNEL_COMMIT), et on reconstruit le tarball
+#      dans $WORK/cache_distfiles (bind-monté sur /var/cache/distfiles du chroot) ;
+#   3. dans ce cas les sha512sums sont régénérés : l'intégrité repose alors sur le commit
+#      épinglé, pas sur l'octet-à-octet de l'archive GitHub.
 
 on:
   workflow_dispatch:
@@ -25,7 +33,7 @@ on:
         default: aarch64
         required: true
       fix_sums:
-        description: "Régénérer les sha512sums (si le tarball GitHub a été régénéré)"
+        description: "Régénérer les sha512sums même si l'archive officielle est valide"
         type: boolean
         default: false
 
@@ -38,6 +46,8 @@ jobs:
       PKG: linux-postmarketos-qcom-sm7150
       CHANNEL: ${{ inputs.channel }}
       ARCH: ${{ inputs.arch }}
+      # Commit du tag v7.1_rc3 de sm7150-mainline/linux (ls-remote, 2026-12-24).
+      KERNEL_COMMIT: 1fd06fd169a9470c55bb4eb9ca417b797828dc8f
       CIWORK: ${{ github.workspace }}/.ciwork
       PMAPORTS: ${{ github.workspace }}/.ciwork/pmaports
       PMB: ${{ github.workspace }}/.ciwork/pmbootstrap
@@ -91,6 +101,58 @@ jobs:
           [ "$missing" -eq 0 ] || exit 1
           echo "patches présents: $(ls "$APORT"/*.patch | wc -l)"
 
+      - name: Source amont (archive GitHub, sinon git au commit épinglé)
+        id: src
+        run: |
+          # L'APKBUILD écrit « $pkgname-v$_tag.tar.gz::$url/archive/v$_tag.tar.gz » : les variables
+          # ne sont pas étendues dans le texte, on recompose depuis url= / pkgver= / _tag=.
+          base=$(sed -n 's/^url="\(.*\)"[[:space:]]*$/\1/p' "$APORT/APKBUILD")
+          pkgver=$(sed -n 's/^pkgver=\(.*\)[[:space:]]*$/\1/p' "$APORT/APKBUILD")
+          tag=$(sed -n 's/^_tag="\(.*\)"[[:space:]]*$/\1/p' "$APORT/APKBUILD")
+          case "$tag" in ''|'$pkgver') tag="$pkgver" ;; esac
+          [ -n "$base" ] || { echo "url= introuvable dans l'APKBUILD"; exit 1; }
+          NAME="$PKG-v$tag.tar.gz"
+          URL="$base/archive/v$tag.tar.gz"
+          WANT=$(grep -oE '^[0-9a-f]{128}  .*\.tar\.gz' "$APORT/APKBUILD" | awk '{print $1}')
+          echo "tarball attendu : $NAME"
+          echo "url              : $URL"
+          echo "sha512 épinglé   : ${WANT:-<absent>}"
+          # $WORK de pmbootstrap = ~/.local/var/pmbootstrap ; cache_distfiles y est
+          # bind-monté sur /var/cache/distfiles du chroot (pmb/config/__init__.py).
+          DIST="$HOME/.local/var/pmbootstrap/cache_distfiles"
+          echo "DIST=$DIST" >> "$GITHUB_ENV"
+          mkdir -p "$DIST"
+
+          ok=0
+          for i in 1 2 3; do
+            code=$(curl -sS -w '%{http_code}' -L -o "$CIWORK/up.tar.gz" "$URL" || echo 000)
+            echo "essai $i -> HTTP $code"
+            if [ "$code" = "200" ] && [ -n "$WANT" ] && \
+               [ "$(sha512sum "$CIWORK/up.tar.gz" | awk '{print $1}')" = "$WANT" ]; then
+              cp "$CIWORK/up.tar.gz" "$DIST/$NAME"; ok=1; break
+            fi
+            sleep 20
+          done
+
+          if [ "$ok" -eq 1 ]; then
+            echo "archive officielle validée (sha512 épinglé) -> sommes inchangées"
+            echo "need_fix=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::archive GitHub indisponible (429) — reconstruction depuis git"
+            git init -q "$CIWORK/linux-src"
+            git -C "$CIWORK/linux-src" remote add origin "$base"
+            git -C "$CIWORK/linux-src" fetch -q --depth 1 origin "refs/tags/v$tag"
+            HEAD_SHA=$(git -C "$CIWORK/linux-src" rev-parse FETCH_HEAD)
+            echo "commit récupéré  : $HEAD_SHA"
+            [ "$HEAD_SHA" = "$KERNEL_COMMIT" ] || {
+              echo "::error::commit inattendu pour v$tag (attendu $KERNEL_COMMIT)"; exit 1; }
+            # Même préfixe que l'archive GitHub (linux-<tag>/) : builddir="$srcdir/linux-$_tag".
+            git -C "$CIWORK/linux-src" archive --format=tar --prefix="linux-$tag/" FETCH_HEAD \
+              | gzip -n > "$DIST/$NAME"
+            ls -l "$DIST/$NAME"
+            echo "need_fix=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: init non interactif
         run: |
           yes '' | pmbootstrap --aports "$PMAPORTS" --details-to-stdout init
@@ -100,41 +162,20 @@ jobs:
           pmbootstrap --aports "$PMAPORTS" config aports
           pmbootstrap --aports "$PMAPORTS" config service_manager
 
-      - name: Vérifier le tarball amont (sha512 épinglé)
-        id: sums
-        run: |
-          # L'APKBUILD écrit la source sous forme « $pkgname-v$_tag.tar.gz::$url/archive/v$_tag.tar.gz » :
-          # il faut recomposer l'URL depuis url= / pkgver= / _tag= (les variables ne sont pas étendues).
-          base=$(sed -n 's/^url="\(.*\)"[[:space:]]*$/\1/p' "$APORT/APKBUILD")
-          pkgver=$(sed -n 's/^pkgver=\(.*\)[[:space:]]*$/\1/p' "$APORT/APKBUILD")
-          tag=$(sed -n 's/^_tag="\(.*\)"[[:space:]]*$/\1/p' "$APORT/APKBUILD")
-          case "$tag" in ''|'$pkgver') tag="$pkgver" ;; esac
-          URL="$base/archive/v$tag.tar.gz"
-          echo "tarball: $URL"
-          [ -n "$base" ] || { echo "url= introuvable dans l'APKBUILD"; exit 1; }
-          WANT=$(grep -oE '^[0-9a-f]{128}  linux-postmarketos-qcom-sm7150-v[^ ]*\.tar\.gz' "$APORT/APKBUILD" | awk '{print $1}')
-          curl -fsSL "$URL" -o "$CIWORK/kernel.tar.gz"
-          GOT=$(sha512sum "$CIWORK/kernel.tar.gz" | awk '{print $1}')
-          echo "attendu: ${WANT:-<absent>}"
-          echo "obtenu : $GOT"
-          if [ "$WANT" != "$GOT" ]; then
-            echo "::warning::sha512 du tarball différent de l'épinglé — régénération des sommes"
-            echo "need_fix=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "need_fix=false" >> "$GITHUB_OUTPUT"
-          fi
-          ls -l "$CIWORK/kernel.tar.gz"
-
       - name: build_init
         run: |
+          # Bind-monte $WORK/cache_distfiles sur /var/cache/distfiles du chroot :
+          # le tarball déjà présent est utilisé sans aucun téléchargement.
           pmbootstrap --aports "$PMAPORTS" --details-to-stdout build_init
+          ls -l "$DIST"
 
       - name: Régénérer les sommes si nécessaire
-        if: steps.sums.outputs.need_fix == 'true' || inputs.fix_sums
+        if: steps.src.outputs.need_fix == 'true' || inputs.fix_sums
         run: |
           pmbootstrap --aports "$PMAPORTS" --details-to-stdout checksum "$PKG"
           # checksum laisse le chroot monté -> « Failed to umount …/packages » sans shutdown.
           pmbootstrap --aports "$PMAPORTS" shutdown
+          grep -oE '^[0-9a-f]{128}  .*\.tar\.gz' "$APORT/APKBUILD"
 
       - name: build noyau
         run: |
@@ -146,14 +187,12 @@ jobs:
           find ~/.local/var/pmbootstrap/packages -name '*.apk' -printf '%p  %s o\n'
           APK=$(find ~/.local/var/pmbootstrap/packages -name "$PKG-*.apk" | head -1)
           mkdir -p "$CIWORK/x" && tar -xzf "$APK" -C "$CIWORK/x"
-          # Preuve que les patches sont dedans : le nœud fastrpc de l'ADSP doit porter
-          # les VMIDs (0137) et le driver q6voice doit exister (0029+).
-          echo "== version noyau =="; cat "$CIWORK/x/usr/share/kernel/postmarketos-qcom-sm7150/kernel.release" || true
-          echo "== q6voice / fastrpc =="
+          echo "== version noyau =="
+          cat "$CIWORK/x/usr/share/kernel/postmarketos-qcom-sm7150/kernel.release" || true
+          echo "== modules sound/soc/qcom (q6voice, q6afe…) =="
           ls "$CIWORK/x"/usr/lib/modules/*/kernel/sound/soc/qcom/ 2>/dev/null | head -20
-          find "$CIWORK/x"/boot -name 'sm7150*' | head -5
           echo "== dtb surya =="
-          ls -l "$CIWORK/x"/boot/dtbs/qcom/ 2>/dev/null | grep -i surya
+          ls -l "$CIWORK/x"/boot/dtbs/qcom/ 2>/dev/null | grep -i surya || echo "dtb surya absent"
 
       - uses: actions/upload-artifact@v4
         with:
