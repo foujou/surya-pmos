@@ -99,4 +99,19 @@ for i in $(seq 1 25); do
 done
 [ -e /proc/asound/card0 ] && log "tarjeta arriba" || log "ERROR: sin tarjeta"
 
+# 5) Volúmenes digitales de los amplificadores (tas2562/tas2564).
+# ⚠️ El control es `rw---R--`: SOLO root puede escribirlo, así que el UCM no puede
+# fijarlo (corre como usuario dentro de pipewire) y el driver los deja en 0 tras
+# un arranque en frío. 0 = -110 dB = silencio absoluto, con la tarjeta arriba, la
+# ruta encendida y las ganancias analógicas correctas: todo parece bien y no sale
+# ni un sonido. Medido el 2026-12-24. 108 = -2 dB, el máximo.
+# `alsactl store` deja el estado en /var/lib/alsa/asound.state, pero alsa-restore
+# NO sirve de nada aquí: corre antes de que exista la tarjeta.
+if [ -e /proc/asound/card0 ]; then
+	amixer -c 0 cset "name=Left Digital Volume Control" 108 >/dev/null 2>&1
+	amixer -c 0 cset "name=Right Digital Volume Control" 108 >/dev/null 2>&1
+	log "volumen digital: $(amixer -c 0 cget "name=Left Digital Volume Control" 2>/dev/null | grep -o 'values=[0-9]*$' | tail -1)"
+	alsactl store >/dev/null 2>&1
+fi
+
 touch /run/audio-armado

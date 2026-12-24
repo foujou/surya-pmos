@@ -49,6 +49,51 @@ ssh "$HOST" 'sudo install -m644 /tmp/slimbus.conf /tmp/q6voice.conf /etc/modprob
              P=/sys/module/slim_qcom_ngd_ctrl/parameters/remove_channels
              [ -f $P ] && echo Y | sudo tee $P >/dev/null || true'
 
+say "power (deferred module loading, UFS, sysctl, camera after boot)"
+# ⚠️ Ce bloc manquait, et son absence a coûté une soirée entière le 2026-12-24.
+# Sans 99-carga-diferida.conf, udev autocharge au coldplug qcom_camss, imx682,
+# s5k3t2 et snd_soc_sm8250. Mesuré : « i2c-qcom-cci ... timeout » à 35 s, puis
+# « sensor_process crash: SNS_REG_INIT » 2 s plus tard, l'ADSP tombe (3 fois par
+# boot) et l'audio avec lui. Et snd_soc_sm8250 autochargé est la course qui fige
+# pendant « Coldplug All udev Devices » — l'endroit exact où le journal s'arrêtait.
+scp -q "$HERE"/device/power/99-carga-diferida.conf \
+       "$HERE"/device/power/90-cuelgues.conf \
+       "$HERE"/device/power/99-ufs-sin-escalado.rules \
+       "$HERE"/device/power/90-usb-runtime-pm.rules \
+       "$HERE"/device/power/91-bt-uart-sin-despertar.rules \
+       "$HERE"/device/power/50-sensores-adsp \
+       "$HERE"/device/power/perro-vivo.sh \
+       "$HERE"/device/power/perro-vivo.service \
+       "$HERE"/device/power/avisar-camaras.sh \
+       "$HERE"/device/power/camss-diferido.service \
+       "$HOST":/tmp/
+ssh "$HOST" 'set -e
+  sudo install -m644 /tmp/99-carga-diferida.conf /etc/modprobe.d/
+  sudo install -m644 /tmp/90-cuelgues.conf /etc/sysctl.d/
+  sudo sysctl -p /etc/sysctl.d/90-cuelgues.conf >/dev/null
+  sudo install -m644 /tmp/99-ufs-sin-escalado.rules /tmp/90-usb-runtime-pm.rules \
+                  /tmp/91-bt-uart-sin-despertar.rules /etc/udev/rules.d/
+  sudo udevadm control --reload
+  # 50-sensores-adsp : relance les capteurs de l ADSP au réveil (systemd arrête
+  # la unité avant de suspendre, et personne ne la redémarre).
+  sudo install -m755 /tmp/50-sensores-adsp /usr/lib/systemd/system-sleep/50-sensores-adsp
+  sudo install -Dm755 /tmp/perro-vivo.sh /usr/local/sbin/perro-vivo.sh
+  sudo install -Dm755 /tmp/avisar-camaras.sh /usr/local/sbin/avisar-camaras.sh
+  sudo install -m644 /tmp/perro-vivo.service /tmp/camss-diferido.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  # camss-diferido : installé mais LAISSÉ DÉSACTIVÉ sur un noyau de la distro.
+  # Le dépôt le prévoit pour son noyau patché (0063/0083/0124) ; avec le noyau
+  # r93 de pmOS, même « système posé », la caméra casse tout : mesuré le
+  # 2026-12-24 à 20h40, camss chargé par ce service → « i2c-qcom-cci timeout »
+  # en rafale → panique (panic_on_oops) → redémarrage. À activer seulement après
+  # avoir posé le noyau du dépôt :
+  #   sudo systemctl enable camss-diferido.service
+  sudo systemctl disable camss-diferido.service 2>/dev/null || true
+  # perro-vivo (chien de garde matériel) : installé mais LAISSÉ DÉSACTIVÉ.
+  # Un faux positif redémarre le téléphone ; à n activer qu une fois l image
+  # stabilisée : sudo systemctl enable perro-vivo.service
+  sudo systemctl disable perro-vivo.service 2>/dev/null || true'
+
 say "notifications (sound and vibration)"
 scp -q "$HERE"/device/notifications/73-surya-vibra.rules "$HOST":/tmp/
 scp -q "$HERE"/device/notifications/'xiaomi,surya.json' "$HOST":/tmp/
@@ -76,19 +121,26 @@ ssh "$HOST" 'set -e
   install -m755 /tmp/armar-audio-usuario.sh /tmp/supervisor-llamada-bt.py ~/.local/bin/
   install -m644 /tmp/armar-audio-usuario.service /tmp/llamada-al-bluetooth.service \
                 /tmp/hfp-registrado.service /tmp/aviso-bt-caido.service \
-                /tmp/goa-keyring-fix.service \
                 ~/.config/systemd/user/
-  # Les unités appellent /usr/local/sbin/... (voir device/services/*.service) : y installer
-  # les scripts système, sinon 203/EXEC au boot. -D crée /usr/local/sbin, absent sur une
-  # installation pmOS neuve (le BusyBox install ne crée pas le dossier cible).
+  # ⚠️ Chaque unité a SON chemin : les vérifier une par une. Un décalage bin/sbin donne
+  # un 203/EXEC silencieux au démarrage (mesuré le 2026-12-24 : hfp-registrado et
+  # aviso-bt-caido redémarraient en boucle toutes les 30 s, scripts installés dans
+  # /usr/local/sbin alors que les unités appellent /usr/local/bin).
+  #   armar-audio.service           → /usr/local/sbin/armar-audio-sistema.sh
+  #   hfp-registrado.service (user) → /usr/local/bin/hfp-registrado.sh
+  #   aviso-bt-caido.service (user) → /usr/local/bin/aviso-bt-caido.sh
+  # -D crée les parents, absents sur une installation pmOS neuve.
   sudo install -Dm755 /tmp/armar-audio-sistema.sh /usr/local/sbin/armar-audio-sistema.sh
-  sudo install -Dm755 /tmp/hfp-registrado.sh      /usr/local/sbin/hfp-registrado.sh
-  sudo install -Dm755 /tmp/aviso-bt-caido.sh      /usr/local/sbin/aviso-bt-caido.sh
+  sudo install -Dm755 /tmp/hfp-registrado.sh      /usr/local/bin/hfp-registrado.sh
+  sudo install -Dm755 /tmp/aviso-bt-caido.sh      /usr/local/bin/aviso-bt-caido.sh
   sudo install -m644 /tmp/armar-audio.service /tmp/gnss-engine-unlock.service \
                      /etc/systemd/system/
   systemctl --user daemon-reload
+  # ⚠️ goa-keyring-fix N EST PAS installée ni activée : son unité appelle
+  # /usr/local/bin/goa-keyring-fix.sh, qui n existe pas dans le dépôt. L activer ne
+  # pouvait que produire un 203/EXEC à chaque session graphique.
   systemctl --user enable armar-audio-usuario llamada-al-bluetooth hfp-registrado \
-                          aviso-bt-caido goa-keyring-fix
+                          aviso-bt-caido
   sudo systemctl daemon-reload
   sudo systemctl enable armar-audio gnss-engine-unlock'
 
