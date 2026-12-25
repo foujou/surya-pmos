@@ -44,13 +44,19 @@ anotar() {
 }
 
 avisar() {
+	# ⚠️ TEXTE EN FRANÇAIS, PAS EN ESPAGNOL. Le reste du dépôt est en espagnol
+	# (il vient de woodyst), mais CECI s'adresse à l'utilisateur : mesuré le
+	# 2026-12-25 à 17h02, la notification est arrivée en espagnol, Seb ne l'a pas
+	# comprise et a essayé de couper le Bluetooth à la main -> bouton figé, puis
+	# redémarrage du téléphone (rfkill block sur un WCN3990 encallé). Le texte
+	# doit dire quoi faire, dans la langue de celui qui le lit.
 	notify-send -u critical -i bluetooth-disabled \
-		"Bluetooth caído" \
-		"El chip no responde y no va a volver solo.
+		"Bluetooth hors service" \
+		"Le chip Bluetooth ne répond plus et ne reviendra pas tout seul.
 
-Reinicia el móvil cuando puedas.
+Redémarre le téléphone quand tu peux.
 
-⚠️ NO toques el conmutador de Bluetooth ni intentes reconectar el casco: con el chip así, cada intento puede colgar el teléfono." \
+⚠️ NE touche PAS au bouton Bluetooth et n'essaie pas de reconnecter un casque : dans cet état, chaque tentative peut faire redémarrer le téléphone." \
 		2>/dev/null
 }
 

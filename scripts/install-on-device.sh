@@ -73,6 +73,10 @@ scp -q "$HERE"/device/power/99-carga-diferida.conf \
        "$HERE"/device/power/bt-rfkill-desbloqueo.sh \
        "$HERE"/device/power/bt-rfkill-desbloqueo.service \
        "$HERE"/device/power/60-cpuidle-wfi \
+       "$HERE"/device/power/camara-veille.sh \
+       "$HERE"/device/power/camara-veille.service \
+       "$HERE"/device/power/camara-despertar.service \
+       "$HERE"/device/power/55-camara-despertar \
        "$HOST":/tmp/
 ssh "$HOST" 'set -e
   sudo install -m644 /tmp/99-carga-diferida.conf /etc/modprobe.d/
@@ -125,6 +129,18 @@ ssh "$HOST" 'set -e
   # multi-user) ne pose pas ce problème : mesuré sur deux boots frais puis
   # sur un reboot complet, sans un seul figement.
   sudo systemctl enable camss-diferido.service
+  # camara-veille : décharge la caméra AVANT la veille et la recharge au réveil
+  # (hook 55-camara-despertar). Sans elle, chaque reprise logue
+  # « dw9807_vcm_resume I2C failure: -110 » et le cycle suivant se bloque à
+  # l entrée en veille — mesuré le 2026-12-25 : figement à la 3e veille, puis
+  # 6 veilles propres avec ce correctif. Détail dans device/power/camara-veille.sh.
+  sudo install -Dm755 /tmp/camara-veille.sh /usr/local/sbin/camara-veille.sh
+  # ⚠️ /usr/lib/systemd/system-sleep/ et pas /etc/... : systemd 262 ne lit que le premier.
+  sudo install -m755 /tmp/55-camara-despertar /usr/lib/systemd/system-sleep/55-camara-despertar
+  sudo install -m644 /tmp/camara-veille.service /etc/systemd/system/
+  sudo install -m644 /tmp/camara-despertar.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable camara-veille.service
   # perro-vivo (chien de garde matériel) : installé mais LAISSÉ DÉSACTIVÉ.
   # Un faux positif redémarre le téléphone ; à n activer qu une fois l image
   # stabilisée : sudo systemctl enable perro-vivo.service

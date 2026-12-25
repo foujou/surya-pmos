@@ -1,0 +1,26 @@
+#!/bin/sh
+# /usr/lib/systemd/system-sleep/55-camara-despertar
+#
+# Recarga la camara DESPUÉS de la veille. Compagnon de camara-veille.service
+# (qui la décharge avant) — voir camara-veille.sh pour le pourquoi complet.
+#
+# ⚠️ EMPLACEMENT : systemd 262.2 (cette image) ne lit QUE
+# /usr/lib/systemd/system-sleep/. Un hook dans /etc/systemd/system-sleep/ est
+# ignoré EN SILENCE (même piège que 60-cpuidle-wfi, vérifié sur le binaire).
+#
+# ⚠️ NE PAS DÉTACHER UN PROCESSUS ICI : un « setsid nohup ... & » meurt avec le
+# cgroup de systemd-suspend.service dès que le hook rend la main (mesuré le
+# 2026-12-25 : 4 « pre », 0 « post »). On confie le travail à une unité, qui a
+# son propre cgroup et survit. « --no-block » rend la main tout de suite, donc
+# la reprise n'est jamais retardée par les modprobes.
+#
+# ── Vérifier ────────────────────────────────────────────────────────────────
+#   cat /var/log/camara-veille.log      -> autant de « pre » que de « post »
+#   wpctl status | grep -i camera       -> « Built-in Back Camera » au réveil
+#   systemctl status camara-despertar.service
+case "${1:-}" in
+post)
+    systemctl start --no-block camara-despertar.service
+    ;;
+esac
+exit 0

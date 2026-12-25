@@ -1,0 +1,41 @@
+[Unit]
+Description=Descargar la camara antes de la veille (el VCM hace I2C sobre el CCI dormido y bloquea la veille suivante)
+# POR QUE EXISTE
+#   Mesuré le 2026-12-25 : avec les modules caméra chargés, chaque reprise logue
+#   « dw9807_vcm_resume I2C failure: -110 » + « i2c-qcom-cci ... timeout », et
+#   le cycle veille/reprise suivant se bloque À L'ENTRÉE EN VEILLE (journal
+#   tronqué sur « PM: suspend entry (s2idle) », pstore vide, appui long sur
+#   Power obligatoire). Reproduit : 2 veilles propres, figement à la 3e.
+#   Détail complet dans camara-veille.sh.
+#
+# POR QUE « Before=sleep.target »
+#   Les hooks de /usr/lib/systemd/system-sleep/ tournent APRÈS le gel de
+#   user.slice (vérifié au journal le 2026-12-25 : « Successfully froze unit
+#   'user.slice' » puis « cpuidle-wfi: états cpuidle profonds désactivés »).
+#   Depuis là, impossible d'arrêter wireplumber, donc impossible de décharger
+#   la caméra (EBUSY : wireplumber tient /dev/media0 et les subdevs).
+#   Cette unité, ordonnée AVANT sleep.target, tourne encore quand la session
+#   utilisateur est vivante.
+#
+# POR QUE PAS D'ExecStop ICI
+#   Un ExecStop ne serait JAMAIS appelé : sleep.target repasse inactive après
+#   la reprise SANS arrêter les unités qu'il a tirées (mesuré le 2026-12-25 :
+#   sleep.target=inactive, camara-veille=active, un seul « pre » pour six
+#   veilles). Le rechargement est donc fait par le hook
+#   /usr/lib/systemd/system-sleep/55-camara-despertar.
+#
+# SI ÇA ÉCHOUE
+#   Rien de bloquant : la veille se fait caméra chargée, c'est-à-dire l'état
+#   d'avant ce correctif. Aucune dépendance dure n'est déclarée exprès.
+Before=sleep.target
+After=camss-diferido.service
+
+[Service]
+Type=oneshot
+# Pas de RemainAfterExit : l'unité doit repartir à CHAQUE veille.
+ExecStart=/usr/local/sbin/camara-veille.sh pre
+# Doit rester court : ce temps retarde l'entrée en veille.
+TimeoutStartSec=45
+
+[Install]
+WantedBy=sleep.target

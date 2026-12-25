@@ -1,0 +1,23 @@
+[Unit]
+Description=Recargar la camara tras la veille (companero de camara-veille.service)
+# POR QUE ES UNA UNIDAD Y NO UN PROCESO DETACHADO
+#   El hook 55-camara-despertar corre dentro del cgroup de systemd-suspend.service.
+#   Un « setsid nohup ... & » lanzado desde ahi se MUERE con el cgroup en cuanto
+#   systemd-sleep devuelve la mano — mesuré le 2026-12-25 : 4 « pre » et 0
+#   « post » dans /var/log/camara-veille.log, caméra jamais rechargée.
+#   Una unidad tiene su propio cgroup bajo system.slice : elle survit.
+#   El hook la lanza con « systemctl start --no-block ».
+#
+# POR QUE NO ESPERA A user.slice
+#   Los hooks « post » tournent avant el dégel de user.slice, y esta unidad
+#   arranca justo después de ellos. Le « systemctl --user start wireplumber »
+#   de camara-veille.sh attend donc le dégel quelques secondes — d'où le
+#   TimeoutStartSec large. Ne pas s'inquiéter de cette attente.
+After=camss-diferido.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/camara-veille.sh post
+# 5 modprobes espacés + démarrage de wireplumber + avisar-camaras (jusqu'à 2
+# relances de 6 s). 120 s suffisait sans avisar ; on garde de la marge.
+TimeoutStartSec=180
