@@ -69,6 +69,7 @@ scp -q "$HERE"/device/power/99-carga-diferida.conf \
        "$HERE"/device/power/camss-diferido.service \
        "$HERE"/device/power/bt-rfkill-desbloqueo.sh \
        "$HERE"/device/power/bt-rfkill-desbloqueo.service \
+       "$HERE"/device/power/60-cpuidle-wfi \
        "$HOST":/tmp/
 ssh "$HOST" 'set -e
   sudo install -m644 /tmp/99-carga-diferida.conf /etc/modprobe.d/
@@ -83,6 +84,12 @@ ssh "$HOST" 'set -e
   # 50-sensores-adsp : relance les capteurs de l ADSP au réveil (systemd arrête
   # la unité avant de suspendre, et personne ne la redémarre).
   sudo install -m755 /tmp/50-sensores-adsp /usr/lib/systemd/system-sleep/50-sensores-adsp
+  # 60-cpuidle-wfi : sans lui, la veille ne se réveille JAMAIS sur ce noyau
+  # (rail CPU coupé, aucun réveil routé faute de PDC dans le DT). Installé dans
+  # /etc/systemd/system-sleep/ et non /usr/lib/ : c est un fichier local
+  # d administration, pas un fichier de paquet. Mesuré le 2026-12-25 : veille
+  # de 147 s réveillée par le bouton Power, suspend_stats success=3.
+  sudo install -m755 /tmp/60-cpuidle-wfi /etc/systemd/system-sleep/60-cpuidle-wfi
   sudo install -Dm755 /tmp/perro-vivo.sh /usr/local/sbin/perro-vivo.sh
   sudo install -Dm755 /tmp/avisar-camaras.sh /usr/local/sbin/avisar-camaras.sh
   sudo install -Dm755 /tmp/bt-rfkill-desbloqueo.sh /usr/local/sbin/bt-rfkill-desbloqueo.sh

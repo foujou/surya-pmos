@@ -1,0 +1,58 @@
+#!/bin/sh
+# /etc/systemd/system-sleep/60-cpuidle-wfi
+#
+# ── Le problème (mesuré sur surya le 2026-12-25) ──────────────────────────────
+# En s2idle, le noyau choisit l'état cpuidle le plus profond, cpu-sleep-0-1
+# « little-rail-power-collapse » (arm,psci-suspend-param 0x40010000), qui coupe
+# le rail CPU. Or ce noyau n'a AUCUN nœud PDC dans le DT :
+#     find /proc/device-tree -iname "*pdc*"   ->  vide
+# donc aucune source de réveil n'est routée. Le téléphone entre en veille et ne
+# se réveille JAMAIS : ni bouton Power, ni alarme RTC (pm8xxx_rtc_alarm), ni
+# Wi-Fi. Il ressemble à un appareil éteint et il faut un appui long (>10 s)
+# pour en sortir. Le journal s'arrête net sur « PM: suspend entry (s2idle) »,
+# pstore reste vide (pas de panique) et le boot suivant est un cold boot.
+#
+# Preuve A/B, réveil programmé à 25 s :
+#     états profonds actifs    -> jamais réveillé
+#     états profonds désactivés -> réveillé en 27 s, suspend_stats success=1
+#     + bouton Power            -> réveillé après 147 s de veille, success=3
+#
+# ── Le correctif ─────────────────────────────────────────────────────────────
+# On désactive les états profonds JUSTE AVANT la veille pour que s2idle reste en
+# WFI (GIC alimenté, IRQ réveillantes), puis on les réactive à la reprise pour
+# retrouver l'économie d'énergie normale quand l'écran est éteint mais le
+# téléphone éveillé. Un réglage permanent coûterait de la consommation en
+# permanence ; ce hook ne coûte rien hors veille.
+#
+# ── Ce que ce hook ne règle PAS ──────────────────────────────────────────────
+# L'ADSP crashe à chaque reprise (« fatal error received: EX:kernel:0x0:IST46 »)
+# et la carte son est démontée ; sa recréation échoue en -16 EBUSY sur le
+# composant wcd937x. Le son ne revient qu'au reboot. Voir A-FAIRE.md du projet.
+#
+# ── Vérifier ────────────────────────────────────────────────────────────────
+#   journalctl -t cpuidle-wfi        -> « désactivés avant veille » / « réactivés »
+#   cat /sys/power/suspend_stats/success
+#
+# Attention : systemctl suspend est refusé tant qu'une session SSH est ouverte
+# (sshd pose un inhibiteur sleep en mode block). Pour tester à distance :
+#   echo mem > /sys/power/state
+
+case "$1" in
+pre)
+    for c in /sys/devices/system/cpu/cpu*/cpuidle/state*/; do
+        [ -r "$c/name" ] || continue
+        case "$(cat "$c/name" 2>/dev/null)" in
+        WFI) : ;;
+        *) echo 1 > "$c/disable" 2>/dev/null ;;
+        esac
+    done
+    logger -t cpuidle-wfi "états cpuidle profonds désactivés avant veille"
+    ;;
+post)
+    for c in /sys/devices/system/cpu/cpu*/cpuidle/state*/; do
+        echo 0 > "$c/disable" 2>/dev/null
+    done
+    logger -t cpuidle-wfi "états cpuidle profonds réactivés après reprise"
+    ;;
+esac
+exit 0
