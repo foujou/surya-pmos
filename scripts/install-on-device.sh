@@ -85,11 +85,17 @@ ssh "$HOST" 'set -e
   # la unité avant de suspendre, et personne ne la redémarre).
   sudo install -m755 /tmp/50-sensores-adsp /usr/lib/systemd/system-sleep/50-sensores-adsp
   # 60-cpuidle-wfi : sans lui, la veille ne se réveille JAMAIS sur ce noyau
-  # (rail CPU coupé, aucun réveil routé faute de PDC dans le DT). Installé dans
-  # /etc/systemd/system-sleep/ et non /usr/lib/ : c est un fichier local
-  # d administration, pas un fichier de paquet. Mesuré le 2026-12-25 : veille
-  # de 147 s réveillée par le bouton Power, suspend_stats success=3.
-  sudo install -m755 /tmp/60-cpuidle-wfi /etc/systemd/system-sleep/60-cpuidle-wfi
+  # (rail CPU coupé, aucun réveil routé faute de PDC dans le DT).
+  # ⚠️ OBLIGATOIREMENT dans /usr/lib/systemd/system-sleep/ : systemd 262
+  # (262.2 sur cette image) ne lit QUE ce répertoire — un hook posé dans
+  # /etc/systemd/system-sleep/ est ignoré EN SILENCE (vérifié : le binaire ne
+  # contient que la chaîne « /usr/lib/systemd/system-sleep »). Mesuré le
+  # 2026-12-25 : avec le hook dans /etc, la vraie veille ne se réveillait
+  # jamais ; dans /usr/lib, deux veilles réelles de 35 s réveillées par le RTC,
+  # suspend_stats success=1, aucun crash ADSP, carte son intacte.
+  sudo install -m755 /tmp/60-cpuidle-wfi /usr/lib/systemd/system-sleep/60-cpuidle-wfi
+  # Un hook resté dans /etc ne sert à rien : on nettoie une éventuelle copie.
+  sudo rm -f /etc/systemd/system-sleep/60-cpuidle-wfi
   sudo install -Dm755 /tmp/perro-vivo.sh /usr/local/sbin/perro-vivo.sh
   sudo install -Dm755 /tmp/avisar-camaras.sh /usr/local/sbin/avisar-camaras.sh
   sudo install -Dm755 /tmp/bt-rfkill-desbloqueo.sh /usr/local/sbin/bt-rfkill-desbloqueo.sh

@@ -1,5 +1,12 @@
 #!/bin/sh
-# /etc/systemd/system-sleep/60-cpuidle-wfi
+# /usr/lib/systemd/system-sleep/60-cpuidle-wfi
+#
+# ⚠️ EMPLACEMENT — c'est la moitié du correctif. systemd 262.2 (cette image) ne lit
+# QUE /usr/lib/systemd/system-sleep/ : un hook posé dans /etc/systemd/system-sleep/
+# est ignoré EN SILENCE, sans une ligne de journal. Mesuré le 2026-12-25 : avec le
+# fichier dans /etc, la vraie veille ne s'est jamais réveillée (rail CPU coupé faute
+# de PDC) ; déplacé dans /usr/lib, deux veilles réelles de 35 s se sont réveillées
+# seules sur l'alarme RTC, suspend_stats success=1.
 #
 # ── Le problème (mesuré sur surya le 2026-12-25) ──────────────────────────────
 # En s2idle, le noyau choisit l'état cpuidle le plus profond, cpu-sleep-0-1
@@ -25,9 +32,17 @@
 # permanence ; ce hook ne coûte rien hors veille.
 #
 # ── Ce que ce hook ne règle PAS ──────────────────────────────────────────────
-# L'ADSP crashe à chaque reprise (« fatal error received: EX:kernel:0x0:IST46 »)
-# et la carte son est démontée ; sa recréation échoue en -16 EBUSY sur le
-# composant wcd937x. Le son ne revient qu'au reboot. Voir A-FAIRE.md du projet.
+# Rien de cassé côté son : la veille RÉELLE ne crashe pas l'ADSP. Les « fatal
+# error received: EX:kernel:0x0:IST46 » observés les 24-25/12 venaient des tests
+# `echo mem` / `rtcwake`, qui contournent systemd et laissent donc les serveurs
+# FastRPC (hexagonrpcd rootpd/audiopd/sensorspd) vivants et gelés pendant la
+# veille — ce sont eux qui tuent l'ADSP au réveil, puis la carte son
+# (irrécupérable en -16 EBUSY). Sur le chemin réel, systemd arrête ces unités
+# (Conflicts=suspend.target) et la carte son survit : vérifié deux fois le
+# 2026-12-25, crash ADSP = 0 et `0 [X3]: sm8250` toujours là après la reprise.
+# Le son a été confirmé à l'oreille par Seb après une veille réelle.
+# Reste à faire (voir A-FAIRE.md) : rootpd et audiopd ne sont pas relancés au
+# réveil (hook 50-sensores-adsp, corrigé le 2026-12-25).
 #
 # ── Vérifier ────────────────────────────────────────────────────────────────
 #   journalctl -t cpuidle-wfi        -> « désactivés avant veille » / « réactivés »

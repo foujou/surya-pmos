@@ -1,16 +1,22 @@
 #!/bin/sh
-# Rearrancar el servicio de sensores del ADSP tras despertar.
+# Rearrancar los servicios fastrpc del ADSP tras despertar.
 #
-# POR QUE: la unidad hexagonrpcd-adsp-sensorspd.service declara
+# POR QUE: las unidades hexagonrpcd-adsp-*.service declaran
 #     Conflicts=suspend.target
 #     Before=suspend.target
-# asi que systemd la PARA sola antes de suspender -- correcto y deseable, porque el
-# proceso de sensores dentro del ADSP se estrella si sigue vivo al suspender:
-#     err_qdi.c:1040:EX:sensor_process:0x1:frpc_dsp:0xc8
+# asi que systemd las PARA sola antes de suspender -- correcto y deseable, porque
+# cualquier servidor fastrpc congelado durante la veille hace crashear el ADSP al
+# reanudar (medido: « fatal error received: EX:kernel:0x0:IST46:0x132:PC=0xf0049be4 »
+# y la tarjeta de sonido desmontada, irrecuperable en -16 EBUSY).
 #
-# Pero NADIE la vuelve a arrancar al despertar. Comprobado: tras una suspension por
-# systemd queda "inactive" indefinidamente, y con ella se van los sensores del ADSP
-# (acelerometro, proximidad, luz). Este enganche cierra ese hueco.
+# Pero NADIE las vuelve a arrancar al despertar. Medido el 2026-12-25 sobre dos
+# veilles reales (systemctl suspend + alarma RTC): tras el despertar,
+#     sensorspd = active   (lo relanza este enganche)
+#     rootpd    = inactive
+#     audiopd   = inactive
+# Consecuencia: las topologias de voz que usan los modulos AVS del PD de audio
+# (SMECNS V2, cancelacion de eco) no confirman hasta el siguiente arranque.
+# De ahi que este enganche rearranque los TRES.
 #
 # ⚠️ SOLO la parte "post". Parar antes de dormir NO hace falta: ya lo hace systemd por la
 #    declaracion de la unidad. Un enganche "pre" seria redundante.
@@ -19,14 +25,17 @@
 #    todavia esta desactivandose y la relacion Conflicts lo tumba en el acto. Con el
 #    enganche original, sin espera, el log decia "rearrancados" y el servicio seguia muerto.
 #
-# ⚠️⚠️ Y una leccion de metodo que costo caro: `rtcwake -m mem` escribe directo en
-#    /sys/power/state y SE SALTA SYSTEMD ENTERO, asi que ni corren los enganches de
-#    system-sleep ni se aplica el Conflicts de las unidades. Suspender asi estrella el ADSP
-#    y se lleva el audio por delante -- pero eso es un artefacto del metodo de prueba, no
-#    del camino real. Para probar la suspension como ocurre de verdad:
+# ⚠️⚠️ Y una leccion de metodo que costo caro: `rtcwake -m mem` y `echo mem >
+#    /sys/power/state` escriben directo en /sys/power/state y SE SALTAN SYSTEMD ENTERO,
+#    asi que ni corren los enganches de system-sleep ni se aplica el Conflicts de las
+#    unidades. Suspender asi estrella el ADSP y se lleva el audio por delante -- pero eso
+#    es un artefacto del metodo de prueba, no del camino real. Para probar la suspension
+#    como ocurre de verdad:
 #        echo 0 > /sys/class/rtc/rtc0/wakealarm
 #        echo $(( $(cat /sys/class/rtc/rtc0/since_epoch) + 40 )) > /sys/class/rtc/rtc0/wakealarm
 #        systemctl suspend -i
+#    Y el enganche de cpuidle debe estar en /usr/lib/systemd/system-sleep/ : systemd 262
+#    ignora en silencio /etc/systemd/system-sleep/.
 
 case "$1" in
   post)
@@ -35,9 +44,11 @@ case "$1" in
     #    arranque queda bloqueado por ella. Probado: el log decia "rearrancados" y el
     #    servicio seguia inactive, incluso metiendo un sleep antes.
     #    Hay que lanzarlo FUERA, con un temporizador transitorio.
+    # rootpd antes que audiopd: la unidad de audio declara After=rootpd y arrancarlas
+    # en una sola transaccion respeta ese orden.
     systemd-run --on-active=5 --unit=rearmar-sensores-adsp --collect \
-        /bin/sh -c 'systemctl start hexagonrpcd-adsp-sensorspd; \
-                    logger -t sensores-adsp "rearmado: $(systemctl is-active hexagonrpcd-adsp-sensorspd)"' \
+        /bin/sh -c 'systemctl start hexagonrpcd-adsp-rootpd hexagonrpcd-adsp-audiopd hexagonrpcd-adsp-sensorspd; \
+                    logger -t sensores-adsp "rearmado: root=$(systemctl is-active hexagonrpcd-adsp-rootpd) aud=$(systemctl is-active hexagonrpcd-adsp-audiopd) sns=$(systemctl is-active hexagonrpcd-adsp-sensorspd)"' \
         >/dev/null 2>&1
     ;;
 esac
