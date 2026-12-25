@@ -62,10 +62,13 @@ scp -q "$HERE"/device/power/99-carga-diferida.conf \
        "$HERE"/device/power/90-usb-runtime-pm.rules \
        "$HERE"/device/power/91-bt-uart-sin-despertar.rules \
        "$HERE"/device/power/92-bt-rfkill-desbloqueo.rules \
+       "$HERE"/device/power/93-torche-uaccess.rules \
+       "$HERE"/device/power/torche.sh \
        "$HERE"/device/power/50-sensores-adsp \
        "$HERE"/device/power/perro-vivo.sh \
        "$HERE"/device/power/perro-vivo.service \
        "$HERE"/device/power/avisar-camaras.sh \
+       "$HERE"/device/power/52-camara-frontal-oculta.conf \
        "$HERE"/device/power/camss-diferido.service \
        "$HERE"/device/power/bt-rfkill-desbloqueo.sh \
        "$HERE"/device/power/bt-rfkill-desbloqueo.service \
@@ -80,6 +83,9 @@ ssh "$HOST" 'set -e
   # 92-bt-rfkill-desbloqueo : lance bt-rfkill-desbloqueo.service en el evento "add"
   # de hci0 (sin el, le BT arrive « Soft blocked: yes » à chaque démarrage).
   sudo install -m644 /tmp/92-bt-rfkill-desbloqueo.rules /etc/udev/rules.d/
+  # 93-torche-uaccess : ACL de siège sur /sys/class/leds/white:flash/brightness,
+  # pour allumer la torche sans sudo (mesuré le 2026-12-25 : ACL_OK).
+  sudo install -m644 /tmp/93-torche-uaccess.rules /etc/udev/rules.d/
   sudo udevadm control --reload
   # 50-sensores-adsp : relance les capteurs de l ADSP au réveil (systemd arrête
   # la unité avant de suspendre, et personne ne la redémarre).
@@ -98,18 +104,27 @@ ssh "$HOST" 'set -e
   sudo rm -f /etc/systemd/system-sleep/60-cpuidle-wfi
   sudo install -Dm755 /tmp/perro-vivo.sh /usr/local/sbin/perro-vivo.sh
   sudo install -Dm755 /tmp/avisar-camaras.sh /usr/local/sbin/avisar-camaras.sh
+  sudo install -Dm755 /tmp/torche.sh /usr/local/sbin/torche.sh
+  # 52-camara-frontal-oculta : la caméra AVANT (s5k3t2) ne peut pas allouer de
+  # tampons (« Unable to create buffer » sur camera@10, mesuré le 2026-12-25) ;
+  # Snapshot 51 l ouvre pourtant par défaut → écran noir. On ne publie pas son
+  # nœud dans PipeWire. Le MODULE reste chargé : sans s5k3t2 le graphe média de
+  # camss ne se ferme pas et il n y a plus AUCUNE caméra (« No sensor found »).
+  sudo install -Dm644 /tmp/52-camara-frontal-oculta.conf \
+       /etc/wireplumber/wireplumber.conf.d/52-camara-frontal-oculta.conf
   sudo install -Dm755 /tmp/bt-rfkill-desbloqueo.sh /usr/local/sbin/bt-rfkill-desbloqueo.sh
   sudo install -m644 /tmp/perro-vivo.service /tmp/camss-diferido.service \
                   /tmp/bt-rfkill-desbloqueo.service /etc/systemd/system/
   sudo systemctl daemon-reload
-  # camss-diferido : installé mais LAISSÉ DÉSACTIVÉ sur un noyau de la distro.
-  # Le dépôt le prévoit pour son noyau patché (0063/0083/0124) ; avec le noyau
-  # r93 de pmOS, même « système posé », la caméra casse tout : mesuré le
-  # 2026-12-24 à 20h40, camss chargé par ce service → « i2c-qcom-cci timeout »
-  # en rafale → panique (panic_on_oops) → redémarrage. À activer seulement après
-  # avoir posé le noyau du dépôt :
-  #   sudo systemctl enable camss-diferido.service
-  sudo systemctl disable camss-diferido.service 2>/dev/null || true
+  # camss-diferido : ACTIVÉ depuis le 2026-12-25 16h21, et vérifié par un vrai
+  # reboot (modules chargés, 10/10 votes synchronisés, portail caméra « true »,
+  # aucune caméra avant publiée, Snapshot opérationnel).
+  # ⚠️ Historique : avec le noyau r93 de pmOS, un chargement PRÉCOCE (udev,
+  # coldplug) cassait tout — « i2c-qcom-cci timeout » en rafale → panique
+  # (panic_on_oops) → redémarrage. Le chargement DIFFÉRÉ (10 s après
+  # multi-user) ne pose pas ce problème : mesuré sur deux boots frais puis
+  # sur un reboot complet, sans un seul figement.
+  sudo systemctl enable camss-diferido.service
   # perro-vivo (chien de garde matériel) : installé mais LAISSÉ DÉSACTIVÉ.
   # Un faux positif redémarre le téléphone ; à n activer qu une fois l image
   # stabilisée : sudo systemctl enable perro-vivo.service

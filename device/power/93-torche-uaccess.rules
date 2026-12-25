@@ -1,0 +1,5 @@
+# Torche du flash arrière utilisable par l'utilisateur du siège, sans sudo.
+# Le nœud brightness est root:root 644 par défaut ; TAG+="uaccess" fait poser
+# une ACL par systemd-logind sur la session active (même mécanisme que pour
+# /dev/media0 et les caméras). Hors siège (SSH), il reste le repli `sudo -n`.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="white:flash", TAG+="uaccess"
